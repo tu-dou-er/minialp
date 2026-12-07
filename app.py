@@ -1,12 +1,34 @@
 #!/usr/bin/env python3
 import base64
+import ipaddress
 import os
+import re
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import quote
 
 DOMAIN = os.environ["DOMAIN"].strip().lower()
+NODE_ADDRESS = os.environ.get("NODE_ADDRESS", "").strip() or DOMAIN
 USER_UUID = str(uuid.UUID(os.environ["UUID"]))
+
+def format_node_address(value):
+    """Validate a hostname/IP and format IPv6 literals for a URI authority."""
+    value = value.strip()
+    if not value or any(ch in value for ch in "/?#@"):
+        raise ValueError("NODE_ADDRESS must be a hostname or IP only (no scheme, path, or port)")
+    try:
+        address = ipaddress.ip_address(value)
+        return f"[{address.compressed}]" if address.version == 6 else address.compressed
+    except ValueError:
+        hostname = value.rstrip(".")
+        if len(hostname) > 253 or not re.fullmatch(
+            r"(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(?:\.(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?))*",
+            hostname
+        ):
+            raise ValueError("NODE_ADDRESS must be a valid hostname or IP address")
+        return hostname.lower()
+
+NODE_AUTHORITY = format_node_address(NODE_ADDRESS)
 WS_PATH = os.environ.get("WS_PATH", "/ws")
 PORT = int(os.environ.get("PORT", "8000"))
 
@@ -71,7 +93,7 @@ class Handler(BaseHTTPRequestHandler):
         # UUID path is the only subscription endpoint. No subscription link is shown on the blog.
         if path == "/" + USER_UUID:
             node = (
-                f"vless://{USER_UUID}@{DOMAIN}:443"
+                f"vless://{USER_UUID}@{NODE_AUTHORITY}:443"
                 f"?encryption=none&security=tls&sni={DOMAIN}"
                 f"&type=ws&host={DOMAIN}&path={quote(WS_PATH, safe='')}"
                 f"#Hostless-Argo"
